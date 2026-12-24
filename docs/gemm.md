@@ -8,6 +8,7 @@ ridge ≈ 21 FLOP/byte. At n = 4096 a GEMM is 2n³ = 137.4 GFLOP, and the ideal 
 | Step | Kernel | GFLOP/s (n=4096) | % cuBLAS | DRAM bytes | FLOP/byte |
 |---|---|---|---|---|---|
 | 1 | naive | 60.0 | 1.6% | 9.24 GB | 14.9 |
+| 2 | coalesced | 426.9 | 11.2% | 9.81 GB | 14.0 |
 
 ## 1. Naive (`kernels/01_naive.cuh`)
 
@@ -47,3 +48,46 @@ Nsight Compute at n = 4096:
 
 **Next:** map `threadIdx.x` to columns so a warp reads 32 consecutive floats of B (4 sectors) and one
 broadcast value of A (1 sector).
+
+## 2. Coalesced (`kernels/02_coalesced.cuh`)
+
+Identical math; `threadIdx.x` now maps to the **column** and the grid's x-dimension covers N.
+A warp is now 32 neighbouring columns of one row.
+
+| n | ms | GFLOP/s | % cuBLAS | vs naive |
+|---|---|---|---|---|
+| 1024 | 6.06 | 354.4 | 9.4% | 5.9× |
+| 2048 | 39.9 | 431.1 | 11.4% | 7.1× |
+| 4096 | 322.0 | 426.9 | 11.2% | 7.1× |
+
+Nsight Compute at n = 4096:
+
+| Metric | Naive | Coalesced |
+|---|---|---|
+| Global load requests | 4.29 × 10⁹ | 4.29 × 10⁹ |
+| Sectors per request | 16.5 | **2.5** |
+| L1 sectors loaded | 70.9 × 10⁹ | 10.7 × 10⁹ |
+| L1 / L2 hit rate | 99.1% / 57.4% | 95.0% / 43.6% |
+| L1 throughput | 99% | 93% |
+| DRAM read / write | 9.16 GB / 77 MB | 9.74 GB / 70 MB |
+| DRAM bandwidth used | ~4 GB/s (2%) | ~30 GB/s (16%) |
+
+### What changed
+
+- Per warp and per k: A is one broadcast sector, B is 32 consecutive floats = 4 sectors.
+  (1 + 4) / 2 = **2.5 sectors per request**, matching the profile exactly. 6.6× fewer sectors
+  gave a 7.1× speedup.
+- Every sector fetched is now fully used. In the naive kernel, A's load used 4 bytes of each
+  32-byte sector; now B's load is 128 contiguous bytes and A's is a single broadcast sector.
+- DRAM traffic barely changed (slightly up, as the L1 hit rate dropped from 99% to 95%), and DRAM is
+  still only 16% busy. The speedup came entirely from moving fewer sectors through L1.
+
+### What limits it now
+
+- **Still the L1/load pipeline (93%).** The request count is unchanged: each thread still loads
+  one A and one B value from global memory per k, 2 × n³ / 32 = 4.29 × 10⁹ warp requests.
+  Every value of A and B is fetched from global memory n times (once per thread that needs it),
+  with only the caches preventing that from reaching DRAM.
+
+**Next:** shared-memory tiling. Each block loads a 32×32 tile of A and B into shared memory once,
+then every thread reuses it 32 times, cutting global load requests by 32×.

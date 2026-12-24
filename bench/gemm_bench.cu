@@ -17,6 +17,7 @@
 
 #include "../kernels/common.cuh"
 #include "../kernels/01_naive.cuh"
+#include "../kernels/02_coalesced.cuh"
 
 #define CUBLAS_CHECK(call)                                                    \
   do {                                                                        \
@@ -57,6 +58,7 @@ struct Kernel {
 static const Kernel KERNELS[] = {
     {"cublas", gemm_cublas},
     {"naive", gemm_naive},
+    {"coalesced", gemm_coalesced},
 };
 
 static const Kernel *find_kernel(const char *name) {
