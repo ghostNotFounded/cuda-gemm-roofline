@@ -34,3 +34,25 @@ nvcc -O3 -arch=sm_86 kernels/vec_add.cu -o build/vec_add
 ./build/vec_add
 sudo ncu --set full --launch-skip 3 --launch-count 1 -o profiles/vec_add ./build/vec_add
 ```
+
+### GEMM bench
+
+`bench/gemm_bench.cu` runs one kernel on square row-major FP32 matrices (C = A·B), checks it
+against cuBLAS, times it (3 warm-ups, median of 20, CUDA events) and appends
+`kernel,size,ms,gflops,pct_cublas,max_err` to `bench/results.csv`. Run it from the repo root.
+
+```sh
+nvcc -O3 -std=c++17 -arch=sm_86 bench/gemm_bench.cu -lcublas -o build/gemm_bench
+./build/gemm_bench list               # available kernels
+./build/gemm_bench <kernel> [n ...]   # default n = 1024 2048 4096
+```
+
+To add a kernel: write a launcher `void f(int M, int N, int K, const float *A, const float *B, float *C)`
+in a header under `kernels/`, `#include` it in the bench and add `{"name", f}` to `KERNELS`.
+
+Profile a single launch (run from `build/` so ncu-slowed timings don't land in `results.csv`):
+
+```sh
+cd build && sudo ncu --set full -k regex:<kernel> --launch-count 1 --kill on \
+  -o ../profiles/<name> ./gemm_bench <kernel> 2048; cd ..
+```
