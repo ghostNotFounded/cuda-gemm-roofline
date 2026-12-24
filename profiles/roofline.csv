@@ -1,2 +1,3 @@
 kernel,flops,bytes,time_ms
 vec_add,67108864,805445632,4.346
+gemm_01_naive,137438953472,9235867648,2288.869

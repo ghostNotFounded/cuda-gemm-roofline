@@ -2,7 +2,7 @@
 
 CUDA GEMM and attention kernels optimized step by step, with Nsight Compute roofline analysis vs. cuBLAS.
 
-**Status:** work in progress. Bandwidth roof measured; GEMM kernels next.
+**Status:** work in progress. Roofs measured; GEMM step 1 (naive) done.
 
 ## Hardware
 
@@ -19,6 +19,7 @@ NVIDIA RTX 3050 Laptop GPU (Ampere, sm_86, 4 GB GDDR6), CUDA 13.5.
 | Kernel | Result | Notes |
 |---|---|---|
 | vec_add | 185.3 GB/s, memory-bound | [docs/vec_add.md](docs/vec_add.md) |
+| GEMM 1: naive | 60.0 GFLOP/s, 1.6% of cuBLAS (n=4096); bound by uncoalesced loads in L1 | [docs/gemm.md](docs/gemm.md#1-naive-kernels01_naivecuh) |
 
 ## Layout
 
