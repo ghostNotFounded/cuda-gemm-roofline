@@ -2,6 +2,7 @@ build/
 *.o
 *.out
 *.ncu-rep
+*.ncu-repz
 *.nsys-rep
 __pycache__/
 .ipynb_checkpoints/

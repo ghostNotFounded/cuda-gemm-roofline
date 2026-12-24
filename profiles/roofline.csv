@@ -1,0 +1,2 @@
+kernel,flops,bytes,time_ms
+vec_add,67108864,805445632,4.346
