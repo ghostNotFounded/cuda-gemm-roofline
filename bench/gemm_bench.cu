@@ -19,6 +19,7 @@
 #include "../kernels/01_naive.cuh"
 #include "../kernels/02_coalesced.cuh"
 #include "../kernels/03_smem_tiled.cuh"
+#include "../kernels/04_reg_block_1d.cuh"
 
 #define CUBLAS_CHECK(call)                                                    \
   do {                                                                        \
@@ -61,6 +62,7 @@ static const Kernel KERNELS[] = {
     {"naive", gemm_naive},
     {"coalesced", gemm_coalesced},
     {"smem", gemm_smem},
+    {"reg1d", gemm_reg1d},
 };
 
 static const Kernel *find_kernel(const char *name) {

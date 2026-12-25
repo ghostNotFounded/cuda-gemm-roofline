@@ -2,7 +2,7 @@
 
 CUDA GEMM and attention kernels optimized step by step, with Nsight Compute roofline analysis vs. cuBLAS.
 
-**Status:** work in progress. Roofs measured; GEMM step 3 (shared-memory tiling) done.
+**Status:** work in progress. Roofs measured; GEMM step 4 (1D register blocking) done.
 
 ## Hardware
 
@@ -22,6 +22,7 @@ NVIDIA RTX 3050 Laptop GPU (Ampere, sm_86, 4 GB GDDR6), CUDA 13.5.
 | GEMM 1: naive | 60.0 GFLOP/s, 1.6% of cuBLAS (n=4096); bound by uncoalesced loads in L1 | [docs/gemm.md](docs/gemm.md#1-naive-kernels01_naivecuh) |
 | GEMM 2: coalesced | 426.9 GFLOP/s, 11.2% of cuBLAS (n=4096), 7.1× naive; still L1-bound | [docs/gemm.md](docs/gemm.md#2-coalesced-kernels02_coalescedcuh) |
 | GEMM 3: smem tiled | 548.6 GFLOP/s, 14.6% of cuBLAS (n=4096), 1.29× coalesced; bound by shared-memory loads | [docs/gemm.md](docs/gemm.md#3-shared-memory-tiling-kernels03_smem_tiledcuh) |
+| GEMM 4: 1D register blocking | 1621.8 GFLOP/s, 42.5% of cuBLAS (n=4096), 2.96× smem; past the DRAM ridge (29.7 FLOP/byte), bound by shared-memory loads | [docs/gemm.md](docs/gemm.md#4-1d-register-blocking-kernels04_reg_block_1dcuh) |
 
 ## Layout
 
@@ -56,6 +57,6 @@ in a header under `kernels/`, `#include` it in the bench and add `{"name", f}` t
 Profile a single launch (run from `build/` so ncu-slowed timings don't land in `results.csv`):
 
 ```sh
-cd build && sudo ncu --set full -k regex:<kernel> --launch-count 1 --kill on \
+cd build && ncu --set full -k regex:<kernel> --launch-count 1 --kill on \
   -o ../profiles/<name> ./gemm_bench <kernel> 2048; cd ..
 ```

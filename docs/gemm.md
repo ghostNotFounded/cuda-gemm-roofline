@@ -10,6 +10,7 @@ ridge ≈ 21 FLOP/byte. At n = 4096 a GEMM is 2n³ = 137.4 GFLOP, and the ideal 
 | 1 | naive | 60.0 | 1.6% | 9.24 GB | 14.9 |
 | 2 | coalesced | 426.9 | 11.2% | 9.81 GB | 14.0 |
 | 3 | smem tiled | 548.6 | 14.6% | 9.20 GB | 14.9 |
+| 4 | 1D register blocking | 1621.8 | 42.5% | 4.63 GB | 29.7 |
 
 ## 1. Naive (`kernels/01_naive.cuh`)
 
@@ -141,3 +142,58 @@ Nsight Compute at n = 4096:
 
 **Next:** 1D register blocking. Each thread computes 8 outputs in a column, loads one value of B into
 a register and reuses it for 8 multiply-adds, cutting shared reads per FMA from 2 to ~1.1.
+
+## 4. 1D register blocking (`kernels/04_reg_block_1d.cuh`)
+
+Block tile of C grows to 64×64 (`BM`×`BN`) and the K step shrinks to 8 (`BK`). Each of the 512 threads
+(1D block) computes **8 outputs stacked in one column** (`TM`), held in a `results[8]` register array.
+Shared tiles are 64×8 of A and 8×64 of B; each thread loads one element of each.
+
+Inner loop: for each of the 8 values of `dot`, read `Bs[dot][threadCol]` once into a register and
+reuse it for 8 multiply-adds (one per output row). The 512 threads are laid out three ways: 8×64 for
+outputs, 64×8 for loading A, 8×64 for loading B (row = `tid / width`, column = `tid % width`, which keeps
+consecutive threads on consecutive columns).
+
+| n | ms | GFLOP/s | % cuBLAS | vs smem |
+|---|---|---|---|---|
+| 1024 | 1.58 | 1359.1 | 36.2% | 3.1× |
+| 2048 | 10.6 | 1617.9 | 39.9% | 3.0× |
+| 4096 | 84.7 | 1621.8 | 42.5% | 2.96× |
+
+Nsight Compute at n = 4096:
+
+| Metric | Smem tiled | 1D reg blocking |
+|---|---|---|
+| Global load requests | 1.34 × 10⁸ | 6.71 × 10⁷ (2× fewer) |
+| Shared-memory load wavefronts | 3.22 × 10⁹ | 1.34 × 10⁹ (2.4× fewer) |
+| Shared-memory bank conflicts | 0 | 76,909 (~0.006%, negligible) |
+| L1/shared (LSU) pipe | 79% | 80% |
+| FMA pipe active | 7.9% | **23.8%** |
+| DRAM read / write | 9.13 GB / 69 MB | **4.56 GB / 68 MB** |
+| Arithmetic intensity (DRAM) | 14.9 FLOP/byte | **29.7 FLOP/byte** |
+| Registers per thread | 38 | 56 |
+| Blocks per SM (limit) / warps active | 1 (registers) / 66.7% | 2 (registers) / 66.5% |
+| Local-memory spills | — | 0 bytes |
+
+### What changed
+
+- **Shared reads per FMA: 2 → 1.125.** Per `dot`, a thread reads 1 B value + 8 A values for
+  8 multiply-adds. The FMA pipe went from 7.9% to 23.8% busy.
+- **DRAM traffic halved (9.20 → 4.63 GB).** A 64×64 tile with K step 8 loads 1024 floats per
+  32,768 multiply-adds (32 FMA per float), versus 2048 floats in step 3 (16 FMA per float).
+- **Crossed the ridge point.** At 29.7 FLOP/byte the kernel is now right of the 21 FLOP/byte ridge:
+  DRAM bandwidth alone would allow the full 3.9 TFLOP/s. Any remaining limit is on-chip.
+- Bank behaviour: `Bs[dot][threadCol]` is 32 consecutive floats, `As[threadRow*8 + r][dot]` is a
+  broadcast (a warp shares `threadRow`), so loads stay essentially conflict-free.
+- `results[8]` stays in registers (0 bytes spilled) because `TM` is a compile-time constant and the
+  `r` loops fully unroll.
+
+### What limits it now
+
+- **Still shared-memory load instructions (LSU pipe 80%).** Each A value read from shared memory is
+  used for only one multiply-add; only B is reused from a register.
+- Occupancy: 56 registers × 512 threads per block allows 2 blocks per SM (1024 threads, 66.5% of the
+  1536-thread limit). Shared memory (4 KB per block) and the warp limit would allow 3.
+
+**Next:** 2D register blocking. Each thread computes an 8×8 square of outputs, loading 8 values of A
+and 8 of B into registers per `dot` for 64 multiply-adds: 0.25 shared reads per FMA.
