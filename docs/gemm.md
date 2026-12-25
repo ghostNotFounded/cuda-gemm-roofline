@@ -11,6 +11,7 @@ ridge ≈ 21 FLOP/byte. At n = 4096 a GEMM is 2n³ = 137.4 GFLOP, and the ideal 
 | 2 | coalesced | 426.9 | 11.2% | 9.81 GB | 14.0 |
 | 3 | smem tiled | 548.6 | 14.6% | 9.20 GB | 14.9 |
 | 4 | 1D register blocking | 1621.8 | 42.5% | 4.63 GB | 29.7 |
+| 5 | 2D register blocking | 2685.5 | 70.9% | 2.35 GB | 58.5 |
 
 ## 1. Naive (`kernels/01_naive.cuh`)
 
@@ -197,3 +198,63 @@ Nsight Compute at n = 4096:
 
 **Next:** 2D register blocking. Each thread computes an 8×8 square of outputs, loading 8 values of A
 and 8 of B into registers per `dot` for 64 multiply-adds: 0.25 shared reads per FMA.
+
+## 5. 2D register blocking (`kernels/05_reg_block_2d.cuh`)
+
+Block tile of C: 128×128, K step 8. Each of the 256 threads computes an **8×8 square** of outputs
+(`TM`×`TN`) held in `results[8][8]`. Shared tiles are 128×8 of A and 8×128 of B (1024 floats each), so each
+thread loads 4 elements of each per K step, striding by `NUM_THREADS / width` rows.
+
+Inner loop, per `dot`: copy 8 values of A (`As[threadRow*8 + i][dot]`) into `regM[8]` and 8 values of B
+(`Bs[dot][threadCol*8 + j]`) into `regN[8]`, then do the 64-FMA outer product
+`results[i][j] += regM[i] * regN[j]` entirely from registers.
+
+| n | ms | GFLOP/s | % cuBLAS | vs 1D |
+|---|---|---|---|---|
+| 1024 | 0.977 | 2198.3 | 58.4% | 1.62× |
+| 2048 | 6.56 | 2618.6 | 64.8% | 1.62× |
+| 4096 | 51.2 | 2685.5 | 70.9% | 1.66× |
+
+Nsight Compute at n = 4096:
+
+| Metric | 1D reg blocking | 2D reg blocking |
+|---|---|---|
+| Global load requests | 6.71 × 10⁷ | 3.36 × 10⁷ (2× fewer) |
+| Shared-memory load wavefronts | 1.34 × 10⁹ | 1.07 × 10⁹ |
+| Of which bank-conflict extra passes | ~0 | **5.37 × 10⁸ (50%)** |
+| FMA pipe active | 23.8% | **42.2%** |
+| DRAM read / write | 4.56 GB / 68 MB | **2.28 GB / 67 MB** |
+| Arithmetic intensity (DRAM) | 29.7 FLOP/byte | **58.5 FLOP/byte** |
+| Registers per thread | 56 | 95 (0 spills) |
+| Blocks per SM (limit) / warps active | 2 (registers) / 66.5% | 2 (registers) / **33.1%** |
+| Top stall reason | — | short scoreboard (waiting on shared-memory loads) |
+
+### What changed
+
+- **Shared reads per FMA: 1.125 → 0.25.** Per `dot` a thread reads 8 + 8 = 16 values for 64 FMAs.
+  The FMA pipe went from 23.8% to 42.2% busy.
+- **DRAM traffic halved again (4.63 → 2.35 GB).** The 128×128 tile does 64 FMAs per float loaded from
+  global memory, up from 32. Arithmetic intensity is now 58.5 FLOP/byte, almost 3× the ridge.
+- `results[8][8]` stays in registers (0 bytes spilled), but 95 registers per thread limit the SM to
+  2 blocks = 16 warps (33% occupancy). The kernel is fast despite low occupancy because each thread has
+  64 independent FMAs to issue: instruction-level parallelism replaces thread-level parallelism.
+
+### What limits it now: shared-memory bank conflicts
+
+Per-instruction (SASS) breakdown of shared-memory loads:
+
+| Load | SASS | Executed | Wavefronts | Extra (conflict) | Conflict |
+|---|---|---|---|---|---|
+| A: `As[threadRow*8 + i][dot]`, 8 per `dot` | `LDS` (32-bit) | 2.68 × 10⁸ | 5.37 × 10⁸ | 2.68 × 10⁸ | 2-way |
+| B: `Bs[dot][threadCol*8 + j]`, 8 per `dot` | 2 × `LDS.128` (compiler vectorized) | 6.71 × 10⁷ | 5.37 × 10⁸ | 2.68 × 10⁸ | 2× ideal |
+
+- **A, 2-way.** A warp spans two values of `threadRow` (16 threads each). Their addresses are
+  8 rows × 8 floats = 64 floats apart, and 64 is a multiple of 32, so both land in the same bank.
+- **B, 2× the ideal.** The compiler merged the 8 contiguous B reads into two 128-bit loads, but the 16
+  threads of a row are 8 floats (32 bytes) apart, so the 128-bit accesses overlap banks and take twice
+  the minimum number of passes.
+- Half of all shared-memory work is conflict replay; warps mostly stall waiting on shared loads.
+
+**Next:** vectorized loads with a transposed A tile. Storing A transposed in shared memory
+(`As[dot][row]`) makes the A reads contiguous like B's, so both can use `float4` loads, and using
+`float4` for the global loads cuts load instructions 4×.
