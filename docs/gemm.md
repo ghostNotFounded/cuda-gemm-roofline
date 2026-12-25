@@ -9,6 +9,7 @@ ridge ≈ 21 FLOP/byte. At n = 4096 a GEMM is 2n³ = 137.4 GFLOP, and the ideal 
 |---|---|---|---|---|---|
 | 1 | naive | 60.0 | 1.6% | 9.24 GB | 14.9 |
 | 2 | coalesced | 426.9 | 11.2% | 9.81 GB | 14.0 |
+| 3 | smem tiled | 548.6 | 14.6% | 9.20 GB | 14.9 |
 
 ## 1. Naive (`kernels/01_naive.cuh`)
 
@@ -91,3 +92,52 @@ Nsight Compute at n = 4096:
 
 **Next:** shared-memory tiling. Each block loads a 32×32 tile of A and B into shared memory once,
 then every thread reuses it 32 times, cutting global load requests by 32×.
+
+## 3. Shared-memory tiling (`kernels/03_smem_tiled.cuh`)
+
+Each 32×32 block computes one 32×32 tile of C. It walks along K one tile at a time: every thread
+copies one element of a 32×32 tile of A and of B into shared memory, `__syncthreads()`, then runs
+32 multiply-adds reading only shared memory, `__syncthreads()` again before the next tile.
+Out-of-range elements are loaded as 0, so any n works.
+
+| n | ms | GFLOP/s | % cuBLAS | vs coalesced |
+|---|---|---|---|---|
+| 1024 | 4.93 | 435.3 | 11.5% | 1.23× |
+| 2048 | 31.4 | 547.1 | 13.7% | 1.27× |
+| 4096 | 250.5 | 548.6 | 14.6% | 1.29× |
+
+Nsight Compute at n = 4096:
+
+| Metric | Coalesced | Smem tiled |
+|---|---|---|
+| Global load requests | 4.29 × 10⁹ | **1.34 × 10⁸ (32× fewer)** |
+| Global sectors per request | 2.5 | 4.0 (fully coalesced) |
+| Shared-memory load wavefronts | — | 3.22 × 10⁹ |
+| Shared-memory bank conflicts | — | 0 |
+| L1/shared throughput | 93% | 79% |
+| FMA pipe active | — | 7.9% |
+| DRAM read / write | 9.74 GB / 70 MB | 9.13 GB / 69 MB |
+| L2 hit rate | 43.6% | 47.1% |
+| Registers per thread / warps active | — | 38 / 66.7% |
+
+### What changed
+
+- Global load requests dropped by exactly 32×: each value of A and B is now fetched from global
+  memory once per block instead of once per thread.
+- **DRAM traffic barely moved (9.74 → 9.13 GB).** In step 2 the L1 cache was already providing
+  much of this reuse implicitly; tiling makes it explicit and removes the request overhead, but
+  each block still streams its full 32-row strip of A and 32-column strip of B (1 MB) through L2,
+  and the 2 MB L2 can't hold them for the other blocks that reuse them.
+- No shared-memory bank conflicts: `Bs[k][tx]` is 32 consecutive floats (one per bank),
+  `As[ty][k]` is the same address for the whole warp (a broadcast).
+
+### What limits it now
+
+- **Shared-memory loads.** Every multiply-add still needs two shared-memory reads (`As[ty][k]`,
+  `Bs[k][tx]`). The L1/shared pipe is the busiest unit (79%) while the FMA units are active only
+  7.9% of the time.
+- Occupancy is capped at one 1024-thread block per SM by registers (38 × 1024 = 38,912 of 65,536),
+  i.e. 32 of 48 warps (66.7%).
+
+**Next:** 1D register blocking. Each thread computes 8 outputs in a column, loads one value of B into
+a register and reuses it for 8 multiply-adds, cutting shared reads per FMA from 2 to ~1.1.

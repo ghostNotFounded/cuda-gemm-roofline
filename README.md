@@ -2,7 +2,7 @@
 
 CUDA GEMM and attention kernels optimized step by step, with Nsight Compute roofline analysis vs. cuBLAS.
 
-**Status:** work in progress. Roofs measured; GEMM step 2 (coalesced) done.
+**Status:** work in progress. Roofs measured; GEMM step 3 (shared-memory tiling) done.
 
 ## Hardware
 
@@ -21,6 +21,7 @@ NVIDIA RTX 3050 Laptop GPU (Ampere, sm_86, 4 GB GDDR6), CUDA 13.5.
 | vec_add | 185.3 GB/s, memory-bound | [docs/vec_add.md](docs/vec_add.md) |
 | GEMM 1: naive | 60.0 GFLOP/s, 1.6% of cuBLAS (n=4096); bound by uncoalesced loads in L1 | [docs/gemm.md](docs/gemm.md#1-naive-kernels01_naivecuh) |
 | GEMM 2: coalesced | 426.9 GFLOP/s, 11.2% of cuBLAS (n=4096), 7.1× naive; still L1-bound | [docs/gemm.md](docs/gemm.md#2-coalesced-kernels02_coalescedcuh) |
+| GEMM 3: smem tiled | 548.6 GFLOP/s, 14.6% of cuBLAS (n=4096), 1.29× coalesced; bound by shared-memory loads | [docs/gemm.md](docs/gemm.md#3-shared-memory-tiling-kernels03_smem_tiledcuh) |
 
 ## Layout
 
