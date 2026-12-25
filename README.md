@@ -36,7 +36,7 @@ NVIDIA RTX 3050 Laptop GPU (Ampere, sm_86, 4 GB GDDR6), CUDA 13.5.
 ```sh
 nvcc -O3 -arch=sm_86 kernels/vec_add.cu -o build/vec_add
 ./build/vec_add
-sudo ncu --set full --launch-skip 3 --launch-count 1 -o profiles/vec_add ./build/vec_add
+ncu --set full --launch-skip 3 --launch-count 1 -o profiles/vec_add ./build/vec_add
 ```
 
 ### GEMM bench
