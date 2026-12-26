@@ -1,8 +1,28 @@
 # cuda-gemm-roofline
 
-CUDA GEMM and attention kernels optimized step by step, with Nsight Compute roofline analysis vs. cuBLAS.
+CUDA GEMM and softmax kernels optimized step by step on an RTX 3050 Laptop GPU, each step profiled
+with Nsight Compute and placed on a measured roofline, compared with cuBLAS.
 
-**Status:** work in progress. FP32 GEMM at 85.8% of cuBLAS (step 6); tensor-core GEMM at 75.0% of cuBLAS FP16 (step 7); softmax at 98.7% of DRAM bandwidth.
+## Results
+
+| Kernel | Start | Final | Reference |
+|---|---|---|---|
+| FP32 GEMM, n = 4096 | 60 GFLOP/s (naive) | **3260 GFLOP/s**, 54× | **85.8%** of cuBLAS SGEMM |
+| Tensor-core GEMM (FP16 in, FP32 acc), n = 4096 | | **10601 GFLOP/s**, 3.25× the FP32 kernel | **75.0%** of cuBLAS FP16, 2.8× cuBLAS SGEMM |
+| Softmax, 4096 × 4096 | 28.7 GB/s (naive) | **182.8 GB/s**, 6.4× | **98.7%** of measured DRAM bandwidth |
+
+- **GEMM moved from memory-bound to compute-bound.** The naive kernel moves 9.2 GB from DRAM for
+  a 137 GFLOP multiply (14.9 FLOP/byte, left of the 21 FLOP/byte ridge). Register blocking cut that to
+  2.3 GB (60 FLOP/byte), past the ridge; the FP32 kernel is then limited by instruction issue and
+  load latency, not bandwidth.
+- **Every step is explained by a profiler number**: sectors per request (coalescing), shared-memory
+  bank conflicts (2D blocking → transposed, vectorized tiles), DRAM bytes (blocking), stall reasons
+  (latency vs. issue).
+- **Softmax reached the bandwidth roof by counting passes.** Each extra read of a row that doesn't fit
+  in L2 caps the kernel at a predictable fraction of the roof (3 reads → 50%, 2 → 67%), and the
+  measured kernels land exactly there; caching the row on-chip leaves one read and 98.7%.
+- What's left for GEMM, from the profiles: a multi-stage `cp.async` pipeline to hide global-load
+  latency (cuBLAS's tensor-core kernel uses 3 stages) and larger warp tiles.
 
 ## Hardware
 
