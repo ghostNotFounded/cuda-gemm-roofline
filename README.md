@@ -19,16 +19,16 @@ NVIDIA RTX 3050 Laptop GPU (Ampere, sm_86, 4 GB GDDR6), CUDA 13.5.
 | Kernel | Result | Notes |
 |---|---|---|
 | vec_add | 185.3 GB/s, memory-bound | [docs/vec_add.md](docs/vec_add.md) |
-| GEMM 1: naive | 60.0 GFLOP/s, 1.6% of cuBLAS (n=4096); bound by uncoalesced loads in L1 | [docs/gemm.md](docs/gemm.md#1-naive-kernels01_naivecuh) |
-| GEMM 2: coalesced | 426.9 GFLOP/s, 11.2% of cuBLAS (n=4096), 7.1× naive; still L1-bound | [docs/gemm.md](docs/gemm.md#2-coalesced-kernels02_coalescedcuh) |
-| GEMM 3: smem tiled | 548.6 GFLOP/s, 14.6% of cuBLAS (n=4096), 1.29× coalesced; bound by shared-memory loads | [docs/gemm.md](docs/gemm.md#3-shared-memory-tiling-kernels03_smem_tiledcuh) |
-| GEMM 4: 1D register blocking | 1621.8 GFLOP/s, 42.5% of cuBLAS (n=4096), 2.96× smem; past the DRAM ridge (29.7 FLOP/byte), bound by shared-memory loads | [docs/gemm.md](docs/gemm.md#4-1d-register-blocking-kernels04_reg_block_1dcuh) |
-| GEMM 5: 2D register blocking | 2685.5 GFLOP/s, 70.9% of cuBLAS (n=4096), 1.66× 1D; 58.5 FLOP/byte, bound by shared-memory bank conflicts | [docs/gemm.md](docs/gemm.md#5-2d-register-blocking-kernels05_reg_block_2dcuh) |
-| GEMM 6: vectorized, transposed A | **3259.9 GFLOP/s, 85.8% of cuBLAS** (n=4096), 1.21× 2D; zero shared-load bank conflicts | [docs/gemm.md](docs/gemm.md#6-vectorized-loads-transposed-a-tile-kernels06_vectorizedcuh) |
+| GEMM 1: naive | 60.0 GFLOP/s, 1.6% of cuBLAS (n=4096); bound by uncoalesced loads in L1 | [docs/gemm.md](docs/gemm.md#1-naive-kernelsgemm01_naivecuh) |
+| GEMM 2: coalesced | 426.9 GFLOP/s, 11.2% of cuBLAS (n=4096), 7.1× naive; still L1-bound | [docs/gemm.md](docs/gemm.md#2-coalesced-kernelsgemm02_coalescedcuh) |
+| GEMM 3: smem tiled | 548.6 GFLOP/s, 14.6% of cuBLAS (n=4096), 1.29× coalesced; bound by shared-memory loads | [docs/gemm.md](docs/gemm.md#3-shared-memory-tiling-kernelsgemm03_smem_tiledcuh) |
+| GEMM 4: 1D register blocking | 1621.8 GFLOP/s, 42.5% of cuBLAS (n=4096), 2.96× smem; past the DRAM ridge (29.7 FLOP/byte), bound by shared-memory loads | [docs/gemm.md](docs/gemm.md#4-1d-register-blocking-kernelsgemm04_reg_block_1dcuh) |
+| GEMM 5: 2D register blocking | 2685.5 GFLOP/s, 70.9% of cuBLAS (n=4096), 1.66× 1D; 58.5 FLOP/byte, bound by shared-memory bank conflicts | [docs/gemm.md](docs/gemm.md#5-2d-register-blocking-kernelsgemm05_reg_block_2dcuh) |
+| GEMM 6: vectorized, transposed A | **3259.9 GFLOP/s, 85.8% of cuBLAS** (n=4096), 1.21× 2D; zero shared-load bank conflicts | [docs/gemm.md](docs/gemm.md#6-vectorized-loads-transposed-a-tile-kernelsgemm06_vectorizedcuh) |
 
 ## Layout
 
-- `kernels/`: CUDA kernels; `common.cuh` holds the `CUDA_CHECK` error macro
+- `kernels/`: `common.cuh` (the `CUDA_CHECK` error macro), `vec_add.cu`, and one folder per kernel family: `gemm/`
 - `bench/`: benchmark harness (timing, correctness vs. cuBLAS)
 - `profiles/`: Nsight Compute reports (not committed) and `roofline.csv` (FLOPs, bytes, time per kernel)
 - `docs/`: per-kernel notes and roofline plots
@@ -54,7 +54,7 @@ nvcc -O3 -std=c++17 -arch=sm_86 bench/gemm_bench.cu -lcublas -o build/gemm_bench
 ```
 
 To add a kernel: write a launcher `void f(int M, int N, int K, const float *A, const float *B, float *C)`
-in a header under `kernels/`, `#include` it in the bench and add `{"name", f}` to `KERNELS`.
+in a header under `kernels/gemm/`, `#include` it in the bench and add `{"name", f}` to `KERNELS`.
 
 Profile a single launch (run from `build/` so ncu-slowed timings don't land in `results.csv`):
 

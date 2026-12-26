@@ -1,5 +1,5 @@
 #pragma once
-#include "common.cuh"
+#include "../common.cuh"
 
 #define TILE 32
 

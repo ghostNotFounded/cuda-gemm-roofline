@@ -1,5 +1,5 @@
 #pragma once
-#include "common.cuh"
+#include "../common.cuh"
 
 #define BM 128
 #define BN 128

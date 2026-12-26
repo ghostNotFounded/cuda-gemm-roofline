@@ -1,5 +1,5 @@
 #pragma once
-#include "common.cuh"
+#include "../common.cuh"
 
 __global__ void gemm_coalesced_kernel(int M, int N, int K, const float *A, const float *B, float *C) {
   const int col = blockIdx.x * blockDim.x + threadIdx.x;

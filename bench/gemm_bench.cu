@@ -16,12 +16,12 @@
 #include <cublas_v2.h>
 
 #include "../kernels/common.cuh"
-#include "../kernels/01_naive.cuh"
-#include "../kernels/02_coalesced.cuh"
-#include "../kernels/03_smem_tiled.cuh"
-#include "../kernels/04_reg_block_1d.cuh"
-#include "../kernels/05_reg_block_2d.cuh"
-#include "../kernels/06_vectorized.cuh"
+#include "../kernels/gemm/01_naive.cuh"
+#include "../kernels/gemm/02_coalesced.cuh"
+#include "../kernels/gemm/03_smem_tiled.cuh"
+#include "../kernels/gemm/04_reg_block_1d.cuh"
+#include "../kernels/gemm/05_reg_block_2d.cuh"
+#include "../kernels/gemm/06_vectorized.cuh"
 
 #define CUBLAS_CHECK(call)                                                    \
   do {                                                                        \

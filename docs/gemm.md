@@ -14,7 +14,7 @@ ridge ≈ 21 FLOP/byte. At n = 4096 a GEMM is 2n³ = 137.4 GFLOP, and the ideal 
 | 5 | 2D register blocking | 2685.5 | 70.9% | 2.35 GB | 58.5 |
 | 6 | vectorized, transposed A | 3259.9 | 85.8% | 2.28 GB | 60.2 |
 
-## 1. Naive (`kernels/01_naive.cuh`)
+## 1. Naive (`kernels/gemm/01_naive.cuh`)
 
 One thread per element of C, 32×32 blocks, `threadIdx.x` → row, `threadIdx.y` → column.
 Each thread runs the full K-loop: `tmp += A[row*K + i] * B[i*N + col]`.
@@ -53,7 +53,7 @@ Nsight Compute at n = 4096:
 **Next:** map `threadIdx.x` to columns so a warp reads 32 consecutive floats of B (4 sectors) and one
 broadcast value of A (1 sector).
 
-## 2. Coalesced (`kernels/02_coalesced.cuh`)
+## 2. Coalesced (`kernels/gemm/02_coalesced.cuh`)
 
 Identical math; `threadIdx.x` now maps to the **column** and the grid's x-dimension covers N.
 A warp is now 32 neighbouring columns of one row.
@@ -96,7 +96,7 @@ Nsight Compute at n = 4096:
 **Next:** shared-memory tiling. Each block loads a 32×32 tile of A and B into shared memory once,
 then every thread reuses it 32 times, cutting global load requests by 32×.
 
-## 3. Shared-memory tiling (`kernels/03_smem_tiled.cuh`)
+## 3. Shared-memory tiling (`kernels/gemm/03_smem_tiled.cuh`)
 
 Each 32×32 block computes one 32×32 tile of C. It walks along K one tile at a time: every thread
 copies one element of a 32×32 tile of A and of B into shared memory, `__syncthreads()`, then runs
@@ -145,7 +145,7 @@ Nsight Compute at n = 4096:
 **Next:** 1D register blocking. Each thread computes 8 outputs in a column, loads one value of B into
 a register and reuses it for 8 multiply-adds, cutting shared reads per FMA from 2 to ~1.1.
 
-## 4. 1D register blocking (`kernels/04_reg_block_1d.cuh`)
+## 4. 1D register blocking (`kernels/gemm/04_reg_block_1d.cuh`)
 
 Block tile of C grows to 64×64 (`BM`×`BN`) and the K step shrinks to 8 (`BK`). Each of the 512 threads
 (1D block) computes **8 outputs stacked in one column** (`TM`), held in a `results[8]` register array.
@@ -200,7 +200,7 @@ Nsight Compute at n = 4096:
 **Next:** 2D register blocking. Each thread computes an 8×8 square of outputs, loading 8 values of A
 and 8 of B into registers per `dot` for 64 multiply-adds: 0.25 shared reads per FMA.
 
-## 5. 2D register blocking (`kernels/05_reg_block_2d.cuh`)
+## 5. 2D register blocking (`kernels/gemm/05_reg_block_2d.cuh`)
 
 Block tile of C: 128×128, K step 8. Each of the 256 threads computes an **8×8 square** of outputs
 (`TM`×`TN`) held in `results[8][8]`. Shared tiles are 128×8 of A and 8×128 of B (1024 floats each), so each
@@ -260,7 +260,7 @@ Per-instruction (SASS) breakdown of shared-memory loads:
 (`As[dot][row]`) makes the A reads contiguous like B's, so both can use `float4` loads, and using
 `float4` for the global loads cuts load instructions 4×.
 
-## 6. Vectorized loads, transposed A tile (`kernels/06_vectorized.cuh`)
+## 6. Vectorized loads, transposed A tile (`kernels/gemm/06_vectorized.cuh`)
 
 Same 128×128 block tile, K step 8 and 8×8 outputs per thread as step 5. Three changes, all aimed at
 the bank conflicts and instruction count found in step 5:

@@ -1,5 +1,5 @@
 #pragma once
-#include "common.cuh"
+#include "../common.cuh"
 
 __global__ void gemm_naive_kernel(int M, int N, int K, const float *A, const float *B, float *C) {
   const int row = blockIdx.x * blockDim.x + threadIdx.x;
