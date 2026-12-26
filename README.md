@@ -2,7 +2,7 @@
 
 CUDA GEMM and attention kernels optimized step by step, with Nsight Compute roofline analysis vs. cuBLAS.
 
-**Status:** work in progress. FP32 GEMM at 85.8% of cuBLAS (step 6); tensor-core GEMM at 75.0% of cuBLAS FP16 (step 7); softmax next.
+**Status:** work in progress. FP32 GEMM at 85.8% of cuBLAS (step 6); tensor-core GEMM at 75.0% of cuBLAS FP16 (step 7); softmax at 98.7% of DRAM bandwidth.
 
 ## Hardware
 
@@ -37,11 +37,15 @@ Regenerate with `python3 bench/plot_roofline.py`.
 | GEMM 5: 2D register blocking | 2685.5 GFLOP/s, 70.9% of cuBLAS (n=4096), 1.66× 1D; 58.5 FLOP/byte, bound by shared-memory bank conflicts | [docs/gemm.md](docs/gemm.md#5-2d-register-blocking-kernelsgemm05_reg_block_2dcuh) |
 | GEMM 6: vectorized, transposed A | 3259.9 GFLOP/s, 85.8% of cuBLAS (n=4096), 1.21× 2D; zero shared-load bank conflicts | [docs/gemm.md](docs/gemm.md#6-vectorized-loads-transposed-a-tile-kernelsgemm06_vectorizedcuh) |
 | GEMM 7: tensor cores (WMMA) | **10600.9 GFLOP/s, 75.0% of cuBLAS FP16** (n=4096), 3.25× step 6; 117 FLOP/byte, bound by unpipelined global loads | [docs/gemm.md](docs/gemm.md#7-tensor-cores-with-wmma-kernelsgemm07_wmmacuh) |
+| Softmax 1: naive | 28.7 GB/s, 15.5% of DRAM roof (4096×4096); one thread per row, uncoalesced | [docs/softmax.md](docs/softmax.md#1-naive-kernelssoftmax01_naivecuh) |
+| Softmax 2: block per row | 93.3 GB/s, 50.3%; coalesced, but 3 passes re-read the row from DRAM | [docs/softmax.md](docs/softmax.md#2-block-per-row-kernelssoftmax02_blockcuh) |
+| Softmax 3: online | 124.0 GB/s, 66.9%; max and sum in one pass, warp shuffles | [docs/softmax.md](docs/softmax.md#3-online-softmax-kernelssoftmax03_onlinecuh) |
+| Softmax 4: row cached in smem | **182.8 GB/s, 98.7% of DRAM roof**; input read from DRAM exactly once | [docs/softmax.md](docs/softmax.md#4-row-cached-in-shared-memory-kernelssoftmax04_cachedcuh) |
 
 ## Layout
 
-- `kernels/`: `common.cuh` (the `CUDA_CHECK` error macro), `vec_add.cu`, and one folder per kernel family: `gemm/`
-- `bench/`: benchmark harness (timing, correctness vs. cuBLAS)
+- `kernels/`: `common.cuh` (the `CUDA_CHECK` error macro), `vec_add.cu`, and one folder per kernel family: `gemm/`, `softmax/`
+- `bench/`: benchmark harnesses (timing, correctness vs. cuBLAS or a CPU reference) and the roofline plot script
 - `profiles/`: Nsight Compute reports (not committed) and `roofline.csv` (FLOPs, bytes, time per kernel)
 - `docs/`: per-kernel notes and roofline plots
 
@@ -78,4 +82,18 @@ Profile a single launch (run from `build/` so ncu-slowed timings don't land in `
 ```sh
 cd build && ncu --set full -k regex:<kernel> --launch-count 1 --kill on \
   -o ../profiles/<name> ./gemm_bench <kernel> 2048; cd ..
+```
+
+### Softmax bench
+
+`bench/softmax_bench.cu` runs one row-wise softmax kernel, checks it against a double-precision CPU
+reference, times it the same way and appends `kernel,rows,cols,ms,gbs,pct_peak,max_err` to
+`bench/softmax_results.csv`. GB/s is effective bandwidth (input read once + output written once).
+
+```sh
+make build/softmax_bench
+./build/softmax_bench list
+./build/softmax_bench <kernel> [ROWSxCOLS ...]   # default 4096x1024 4096x4096 4096x16384
+cd build && ncu --metrics dram__bytes_read.sum,dram__bytes_write.sum --launch-count 1 \
+  ./softmax_bench <kernel> 4096x4096; cd ..
 ```
