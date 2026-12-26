@@ -13,6 +13,11 @@ ridge ≈ 21 FLOP/byte (plot: [roofline.png](roofline.png)). At n = 4096 a GEMM 
 | 4 | 1D register blocking | 1621.8 | 42.5% | 4.63 GB | 29.7 |
 | 5 | 2D register blocking | 2685.5 | 70.9% | 2.35 GB | 58.5 |
 | 6 | vectorized, transposed A | 3259.9 | 85.8% | 2.28 GB | 60.2 |
+| 7 | tensor cores (WMMA, FP16 in / FP32 acc) | 10600.9 | 75.0% of cuBLAS FP16 | 1.17 GB | 117.0 |
+
+Steps 1–6 are FP32 and compared with cuBLAS SGEMM (3.80 TFLOP/s at n = 4096). Step 7 takes FP16
+inputs, so it is compared with cuBLAS on the same FP16 inputs (`cublasGemmEx`, FP32 compute,
+14.1 TFLOP/s at n = 4096): a different, ~3.7× higher roof.
 
 ## 1. Naive (`kernels/gemm/01_naive.cuh`)
 
@@ -322,3 +327,70 @@ Nsight Compute at n = 4096:
   close to issuing as fast as it can; the FFMA stream itself is the bulk of the work.
 - The 3.9 TFLOP/s ceiling is what cuBLAS reaches on this laptop GPU, not the theoretical FP32 peak;
   at 85.8% the remaining gap to cuBLAS is mostly latency hiding and warp-level tiling.
+
+## 7. Tensor cores with WMMA (`kernels/gemm/07_wmma.cuh`)
+
+Same blocking idea as step 6, but the inner product runs on tensor cores. Through the WMMA API
+(`nvcuda::wmma`) a whole warp computes a 16×16×16 tile, `D = A·B + C`, in one `mma_sync`: FP16
+A and B, FP32 accumulator. That is 4096 multiply-adds per warp-instruction, against 32 for an FFMA.
+
+| Level | Size |
+|---|---|
+| Block tile of C | 128 × 128, 256 threads = 8 warps (2 × 4) |
+| K step | 32 (two 16-wide `mma` steps) |
+| Warp tile of C | 64 × 32 = 4 × 2 accumulator fragments (16 × 16 FP32 each) |
+
+Per K step: each thread copies 2 × 8 halves of A and of B into shared memory with 128-bit loads
+(scalar zero-fill at edges or when K, N aren't multiples of 8). Then, for each 16-wide slice, each
+warp loads 4 A fragments and 2 B fragments and issues 4 × 2 = 8 `mma_sync`. Each A fragment is
+reused twice and each B fragment four times from registers, the same reuse as 2D register blocking.
+Shared rows are padded by 8 halves (`LDA = 40`, `LDB = 136`) so rows stay 16-byte aligned and the
+fragment loads spread across banks. Full 16 × 16 tiles are stored straight to C with
+`store_matrix_sync`; edge tiles go through a per-warp staging buffer so only in-bounds elements are
+written.
+
+The bench converts the same random FP32 inputs to FP16 once and gives the identical halves to the
+kernel and to cuBLAS, so the check compares accumulation order only, not FP16 rounding.
+
+| n | WMMA ms | WMMA GFLOP/s | cuBLAS FP16 GFLOP/s | % cuBLAS FP16 |
+|---|---|---|---|---|
+| 1024 | 0.205 | 10485.8 | 10538.5 | 99.5% |
+| 2048 | 1.571 | 10936.9 | 14706.0 | 78.2% |
+| 4096 | 12.965 | 10600.9 | 14146.1 | 75.0% |
+
+At n = 4096 that is **3.25× the FP32 step 6 and 2.8× FP32 cuBLAS.** Max error against cuBLAS FP16 is
+0 at n = 2048 and 4096 (both accumulate each output in the same K order through the same tensor-core
+instruction) and 1 × 10⁻⁴ at 1024, where cuBLAS picks a different kernel. Correct for
+n = 1, 15, 16, 17, 100, 127–130, 1001 (scalar fallback), 1024, 2048.
+
+Nsight Compute at n = 4096:
+
+| Metric | WMMA | cuBLAS FP16 |
+|---|---|---|
+| Kernel | `gemm_wmma_kernel`, 128 × 128 × 32 | `cutlass_80_tensorop_s16816gemm_f16_256x128_32x3` |
+| DRAM read / write | 1.11 GB / 67 MB | 0.97 GB / 67 MB |
+| Arithmetic intensity (DRAM) | 117.0 FLOP/byte | 132.0 FLOP/byte |
+| Registers per thread / warps active | 94 / 33% (2 blocks per SM) | — |
+| Shared load / store bank conflicts | 0 / 8.4 × 10⁶ | — |
+| Tensor pipe active | 37.8% | — |
+| Top stalls (per issued instruction) | math-pipe throttle 8.5, long scoreboard 8.5, barrier 2.5 | — |
+
+### What changed
+
+- **The arithmetic moved to tensor cores.** One `mma_sync` replaces 4096 FFMAs, so the FP32 issue
+  bottleneck from step 6 is gone; the kernel runs 3.25× faster on the same structure.
+- **Intensity doubled** (60 → 117 FLOP/byte) because each element is 2 bytes instead of 4. Both
+  points are far right of the DRAM ridge; DRAM traffic is not the limit.
+
+### What limits it now
+
+- **Exposed global-load latency.** *Long scoreboard* (waiting for global loads) ties for the top
+  stall: each K step loads the next tiles, waits at `__syncthreads()`, then computes. With FP16 the
+  compute per tile is so short that this wait is a much bigger share of the time than in step 6.
+  cuBLAS's kernel name says how it hides it: `32x3` is a 3-stage `cp.async` pipeline, so tiles for
+  steps t+1 and t+2 are in flight while step t computes. That pipeline, plus its larger 256 × 128
+  tile (less traffic per FLOP), is the remaining 25%.
+- **Math-pipe throttle** means warps are ready but the tensor pipe is busy, so inside the compute
+  phases the tensor cores are saturated. The gap is the time between those phases.
+- At n = 1024 the kernel matches cuBLAS (99.5%): there are only 64 blocks, the work is short, and
+  the pipelining advantage barely shows.

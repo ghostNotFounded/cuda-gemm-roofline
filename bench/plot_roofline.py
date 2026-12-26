@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 
 BW_GBS = 185.3       # measured with vec_add
 PEAK_GFLOPS = 3900   # cuBLAS SGEMM on this GPU (practical FP32 ceiling)
+PEAK_F16_GFLOPS = 14146  # cuBLAS FP16 GemmEx, FP32 accumulate (practical tensor-core ceiling)
 CSV = "profiles/roofline.csv"
 
 LABELS = {
@@ -21,14 +22,16 @@ LABELS = {
     "gemm_04_reg1d": "4 reg 1D",
     "gemm_05_reg2d": "5 reg 2D",
     "gemm_06_vec": "6 vectorized",
+    "gemm_07_wmma": "7 tensor cores",
     "cublas_sgemm": "cuBLAS",
+    "cublas_f16": "cuBLAS FP16",
     "vec_add": "vec_add",
 }
 # Label offsets in points, hand-placed so labels don't collide.
 OFFSETS = {
     "gemm_01_naive": (8, -4), "gemm_02_coalesced": (8, -12), "gemm_03_smem": (8, 2),
     "gemm_04_reg1d": (8, -6), "gemm_05_reg2d": (8, -10), "gemm_06_vec": (-150, 26),
-    "cublas_sgemm": (10, -4), "vec_add": (8, -4),
+    "gemm_07_wmma": (8, -14), "cublas_sgemm": (10, -9), "cublas_f16": (10, -9), "vec_add": (8, -4),
 }
 
 THEMES = {
@@ -62,7 +65,12 @@ def plot(rows, theme, path):
     ax.axvline(ridge, color=t["axis"], linewidth=1, linestyle=(0, (4, 3)), zorder=1)
     ax.text(0.03, BW_GBS * 0.03 * 1.6, f"DRAM {BW_GBS:g} GB/s", color=t["ink2"],
             rotation=33, fontsize=9)
-    ax.text(ridge * 1.1, PEAK_GFLOPS * 1.7, f"FP32 {PEAK_GFLOPS / 1000:g} TFLOP/s (cuBLAS)",
+    ax.text(260, PEAK_GFLOPS * 0.84, f"FP32 {PEAK_GFLOPS / 1000:g} TFLOP/s", color=t["ink2"], va="top",
+            fontsize=9)
+    roof16 = [min(PEAK_F16_GFLOPS, BW_GBS * x) for x in xs if BW_GBS * x >= PEAK_GFLOPS]
+    ax.plot([x for x in xs if BW_GBS * x >= PEAK_GFLOPS], roof16, color=t["ink2"], linewidth=1.2,
+            linestyle=(0, (5, 3)), zorder=2)
+    ax.text(190, PEAK_F16_GFLOPS * 1.12, f"FP16 tensor {PEAK_F16_GFLOPS / 1000:.1f} TFLOP/s",
             color=t["ink2"], fontsize=9)
     ax.text(ridge * 1.08, 1.5, f"ridge {ridge:.0f} FLOP/byte", color=t["muted"], fontsize=8)
 
@@ -73,7 +81,7 @@ def plot(rows, theme, path):
         if name.startswith("gemm_"):
             ax.scatter(ai, gf, s=46, color=t["series"], edgecolor=t["surface"], linewidth=2,
                        zorder=4)
-        elif name == "cublas_sgemm":
+        elif name.startswith("cublas"):
             ax.scatter(ai, gf, s=60, marker="D", facecolor="none", edgecolor=t["ink"],
                        linewidth=1.5, zorder=4)
         else:
@@ -86,11 +94,11 @@ def plot(rows, theme, path):
 
     ax.set_xscale("log")
     ax.set_yscale("log")
-    ax.set_xlim(0.02, 300)
-    ax.set_ylim(1, 20000)
+    ax.set_xlim(0.02, 1000)
+    ax.set_ylim(1, 50000)
     ax.set_xlabel("Arithmetic intensity (FLOP per DRAM byte)", color=t["ink2"])
     ax.set_ylabel("Performance (GFLOP/s)", color=t["ink2"])
-    ax.set_title("FP32 GEMM, n = 4096, RTX 3050 Laptop", color=t["ink"], loc="left",
+    ax.set_title("GEMM, n = 4096, RTX 3050 Laptop\nsteps 1-6 FP32, step 7 FP16 in / FP32 accumulate; compute roofs are cuBLAS", color=t["ink"], loc="left",
                  fontsize=12)
     ax.grid(True, which="major", color=t["grid"], linewidth=0.6)
     ax.tick_params(colors=t["muted"], which="both")
