@@ -14,6 +14,16 @@ NVIDIA RTX 3050 Laptop GPU (Ampere, sm_86, 4 GB GDDR6), CUDA 13.5.
 | FP32 compute | ~3.9 TFLOP/s | cuBLAS SGEMM, n = 1024–4096 |
 | Ridge point | ≈ 21 FLOP/byte | |
 
+## Roofline
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/roofline-dark.png">
+  <img alt="Roofline: GEMM steps 1-6 climb from 60 GFLOP/s at 14.9 FLOP/byte to 3260 GFLOP/s at 60 FLOP/byte, next to cuBLAS at 3800 GFLOP/s; vec_add sits on the DRAM slope" src="docs/roofline.png">
+</picture>
+
+Points come from `profiles/roofline.csv` (FLOPs and DRAM bytes from Nsight Compute, time from the bench).
+Regenerate with `python3 bench/plot_roofline.py`.
+
 ## Progress
 
 | Kernel | Result | Notes |

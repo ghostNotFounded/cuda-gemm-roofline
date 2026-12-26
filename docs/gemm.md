@@ -2,7 +2,7 @@
 
 C = A·B, square n×n, row-major FP32. Times from `bench/gemm_bench.cu` (median of 20, boost clocks),
 byte counts from Nsight Compute. Roofs: 185.3 GB/s DRAM, ~3.9 TFLOP/s FP32 (cuBLAS),
-ridge ≈ 21 FLOP/byte. At n = 4096 a GEMM is 2n³ = 137.4 GFLOP, and the ideal DRAM traffic
+ridge ≈ 21 FLOP/byte (plot: [roofline.png](roofline.png)). At n = 4096 a GEMM is 2n³ = 137.4 GFLOP, and the ideal DRAM traffic
 (each matrix moved once) is 3 × n² × 4 B = 201 MB.
 
 | Step | Kernel | GFLOP/s (n=4096) | % cuBLAS | DRAM bytes | FLOP/byte |
