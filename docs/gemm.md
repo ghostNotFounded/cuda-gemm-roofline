@@ -12,6 +12,7 @@ ridge ≈ 21 FLOP/byte. At n = 4096 a GEMM is 2n³ = 137.4 GFLOP, and the ideal 
 | 3 | smem tiled | 548.6 | 14.6% | 9.20 GB | 14.9 |
 | 4 | 1D register blocking | 1621.8 | 42.5% | 4.63 GB | 29.7 |
 | 5 | 2D register blocking | 2685.5 | 70.9% | 2.35 GB | 58.5 |
+| 6 | vectorized, transposed A | 3259.9 | 85.8% | 2.28 GB | 60.2 |
 
 ## 1. Naive (`kernels/01_naive.cuh`)
 
@@ -258,3 +259,66 @@ Per-instruction (SASS) breakdown of shared-memory loads:
 **Next:** vectorized loads with a transposed A tile. Storing A transposed in shared memory
 (`As[dot][row]`) makes the A reads contiguous like B's, so both can use `float4` loads, and using
 `float4` for the global loads cuts load instructions 4×.
+
+## 6. Vectorized loads, transposed A tile (`kernels/06_vectorized.cuh`)
+
+Same 128×128 block tile, K step 8 and 8×8 outputs per thread as step 5. Three changes, all aimed at
+the bank conflicts and instruction count found in step 5:
+
+1. **`float4` global loads and stores.** Each thread loads its whole share of each tile with one
+   128-bit load (A: 4 consecutive K values of one row; B: 4 consecutive columns). The C write is
+   also `float4`. Falls back to scalar loads with zero-fill when K or N isn't a multiple of 4
+   (unaligned rows) or the 4 floats straddle the matrix edge.
+2. **A stored transposed in shared memory (`As[k][row]`).** The 4 values from the `float4` are
+   scattered into 4 rows of `As`. The inner loop's `regM[i] = As[dot][threadRow*8 + i]` is then 8
+   contiguous floats: two conflict-free 128-bit loads, broadcast to the 16 threads sharing
+   `threadRow`.
+3. **Split column ownership for B.** Each thread's 8 columns are two groups of 4, half a tile apart
+   (`threadCol*4` and `64 + threadCol*4`). The 8 threads served in one 128-bit shared-memory phase now
+   read 128 contiguous bytes instead of 8 strided 16-byte chunks.
+
+| n | ms | GFLOP/s | % cuBLAS | vs 2D |
+|---|---|---|---|---|
+| 1024 | 0.763 | 2815.0 | 74.6% | 1.28× |
+| 2048 | 5.86 | 2933.8 | 73.3% | 1.12× |
+| 4096 | 42.2 | 3259.9 | **85.8%** | 1.21× |
+
+Correct for n = 1, 2, 3, 5, 127–132, 300, 1001 (both the vector path and the scalar fallback).
+
+Nsight Compute at n = 4096:
+
+| Metric | 2D reg blocking | Vectorized |
+|---|---|---|
+| Global load requests | 3.36 × 10⁷ | **8.39 × 10⁶ (4× fewer, all `LDG.E.128`)** |
+| Shared load instructions | 3.36 × 10⁸ | 1.34 × 10⁸ (all `LDS.128`) |
+| Shared load wavefronts | 1.07 × 10⁹ | 4.03 × 10⁸ |
+| Shared **load** bank conflicts | 5.37 × 10⁸ (50%) | **0** |
+| Shared store bank conflicts | — | 1.68 × 10⁷ (2-way, transposed A stores) |
+| LSU pipe | 58% | 28% |
+| FMA pipe active | 42.2% | 47.5% |
+| DRAM read / write | 2.28 GB / 67 MB | 2.22 GB / 67 MB |
+| Arithmetic intensity (DRAM) | 58.5 FLOP/byte | 60.2 FLOP/byte |
+| Registers per thread / warps active | 95 / 33% | 93 / 33% |
+| Top stalls (per issued instruction) | short scoreboard 2.74 | not selected 1.93, long scoreboard 1.35 |
+
+### What changed
+
+- **Shared-load bank conflicts eliminated.** Every shared load is now a conflict-free 128-bit `LDS.128`.
+  The only remaining conflicts are 2-way on the 4 scalar stores that transpose A (two threads with the
+  same row but different K offsets hit the same bank); stores are 1/24 of shared traffic, so this is
+  minor.
+- **Load/store instructions cut ~4×** (LSU pipe 58% → 28%). The scalar fallbacks never execute at
+  aligned sizes (0 executions in the profile).
+- The dominant stall moved from *short scoreboard* (waiting for shared memory) to *not selected*
+  (warps ready but another warp was issuing) and *long scoreboard* (waiting for the global loads).
+
+### What limits it now
+
+- **Exposed global-load latency.** Each K step loads the next tiles and immediately waits at
+  `__syncthreads()`; with only 16 warps per SM there is little other work to hide that latency behind.
+  Double buffering (two sets of shared tiles: load step t+1 while computing step t, ideally with
+  Ampere's asynchronous `cp.async` copies) is the standard fix.
+- **Instruction issue.** Issue slots are 57% busy and *not selected* is the top stall, so the SM is
+  close to issuing as fast as it can; the FFMA stream itself is the bulk of the work.
+- The 3.9 TFLOP/s ceiling is what cuBLAS reaches on this laptop GPU, not the theoretical FP32 peak;
+  at 85.8% the remaining gap to cuBLAS is mostly latency hiding and warp-level tiling.
