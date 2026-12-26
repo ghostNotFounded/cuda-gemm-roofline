@@ -154,14 +154,14 @@ int main(int argc, char **argv) {
   if (sizes.empty()) sizes = {1024, 2048, 4096};
 
   CUBLAS_CHECK(cublasCreate(&g_cublas));
-  std::mt19937 rng(42);  // fixed seed: same inputs every run
-  std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
 
   printf("%-12s %6s %10s %10s %9s %10s\n", "kernel", "size", "ms", "GFLOP/s",
          "%cuBLAS", "max_err");
   for (int n : sizes) {
     size_t elems = (size_t)n * n, bytes = elems * sizeof(float);
     std::vector<float> hA(elems), hB(elems), hC(elems), hRef(elems);
+    std::mt19937 rng(42);  // reseeded per size: inputs don't depend on earlier sizes
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
     for (float &x : hA) x = dist(rng);
     for (float &x : hB) x = dist(rng);
 

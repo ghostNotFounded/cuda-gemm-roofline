@@ -35,8 +35,11 @@ NVIDIA RTX 3050 Laptop GPU (Ampere, sm_86, 4 GB GDDR6), CUDA 13.5.
 
 ## Build and run
 
+`make` builds everything into `build/` (uses `/opt/cuda/bin/nvcc`; override with `make NVCC=nvcc`).
+Benchmark on AC power: on battery the GPU clocks down and timings are meaningless.
+
 ```sh
-nvcc -O3 -arch=sm_86 kernels/vec_add.cu -o build/vec_add
+make build/vec_add
 ./build/vec_add
 ncu --set full --launch-skip 3 --launch-count 1 -o profiles/vec_add ./build/vec_add
 ```
@@ -48,7 +51,7 @@ against cuBLAS, times it (3 warm-ups, median of 20, CUDA events) and appends
 `kernel,size,ms,gflops,pct_cublas,max_err` to `bench/results.csv`. Run it from the repo root.
 
 ```sh
-nvcc -O3 -std=c++17 -arch=sm_86 bench/gemm_bench.cu -lcublas -o build/gemm_bench
+make build/gemm_bench
 ./build/gemm_bench list               # available kernels
 ./build/gemm_bench <kernel> [n ...]   # default n = 1024 2048 4096
 ```
